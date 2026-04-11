@@ -1,0 +1,117 @@
+import json
+import boto3
+import re
+
+logs_client = boto3.client('logs')
+bedrock = boto3.client('bedrock-runtime', region_name='us-east-1')
+
+
+def extract_text(resp):
+    try:
+        return resp['output']['message']['content'][0]['text']
+    except:
+        return json.dumps(resp)
+
+
+def lambda_handler(event, context):
+
+    log_group = event.get("log_group")
+
+    try:
+        streams = logs_client.describe_log_streams(
+            logGroupName=log_group,
+            orderBy='LastEventTime',
+            descending=True,
+            limit=1
+        )
+
+        if not streams['logStreams']:
+            return {"statusCode": 200, "body": json.dumps({"errors": []})}
+
+        log_stream = streams['logStreams'][0]['logStreamName']
+
+        events = logs_client.get_log_events(
+            logGroupName=log_group,
+            logStreamName=log_stream,
+            startFromHead=False
+        )
+
+        logs = events['events'][-50:]
+
+        parsed_errors = []
+
+        for log in logs:
+            message = log.get("message", "").strip()
+
+            json_match = re.search(r"\{.*\}", message)
+
+            if json_match:
+                try:
+                    parsed_errors.append(json.loads(json_match.group()))
+                except:
+                    continue
+
+        print("PARSED ERRORS:", parsed_errors)
+
+        if not parsed_errors:
+            return {"statusCode": 200, "body": json.dumps({"errors": []})}
+
+        prompt = f"""
+You are an AWS expert.
+
+Analyze ALL errors from the logs below.
+
+Logs:
+{json.dumps(parsed_errors, indent=2)}
+
+Return ONLY JSON:
+
+{{
+  "errors": [
+    {{
+      "title": "",
+      "issue": "",
+      "root_cause": "",
+      "recommended_action": "",
+      "severity": "High/Medium/Low"
+    }}
+  ]
+}}
+"""
+
+        response = bedrock.invoke_model(
+            modelId="amazon.nova-micro-v1:0",
+            body=json.dumps({
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"text": prompt}]
+                    }
+                ],
+                "inferenceConfig": {
+                    "maxTokens": 800,
+                    "temperature": 0.2
+                }
+            })
+        )
+
+        response_body = json.loads(response['body'].read())
+        output_text = extract_text(response_body)
+
+        json_match = re.search(r"\{.*\}", output_text, re.DOTALL)
+
+        if json_match:
+            clean_json = json.loads(json_match.group())
+        else:
+            clean_json = {"errors": []}
+
+        return {
+            "statusCode": 200,
+            "body": json.dumps(clean_json)
+        }
+
+    except Exception as e:
+        return {
+            "statusCode": 500,
+            "body": str(e)
+        }
