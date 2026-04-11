@@ -1,0 +1,48 @@
+# Test Lambda: Generates multiple errors
+
+import json
+import traceback
+import time
+
+def lambda_handler(event, context):
+
+    errors = []
+
+    # Error 1
+    try:
+        user = event["user_id"]
+    except Exception as e:
+        errors.append({
+            "error": "Missing user_id",
+            "details": str(e),
+            "trace": traceback.format_exc()
+        })
+
+    # Error 2
+    try:
+        result = 10 / 0
+    except Exception as e:
+        errors.append({
+            "error": "Division by zero",
+            "details": str(e),
+            "trace": traceback.format_exc()
+        })
+
+    # Error 3
+    try:
+        time.sleep(2)
+        raise Exception("Simulated timeout delay")
+    except Exception as e:
+        errors.append({
+            "error": "Timeout simulation",
+            "details": str(e),
+            "trace": traceback.format_exc()
+        })
+
+    for err in errors:
+        print(json.dumps(err))
+
+    return {
+        "statusCode": 200,
+        "body": json.dumps(errors)
+    }
