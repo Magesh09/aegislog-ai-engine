@@ -1,4 +1,4 @@
-# AegisLog UI (FINAL)
+# AegisLog UI 
 
 import streamlit as st
 import boto3
